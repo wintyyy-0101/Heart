@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>I Love You Heart Animation</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #000; }
+        canvas { display: block; }
+        #loading {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: #ff69b4;
+            font-family: monospace;
+            font-size: 24px;
+            pointer-events: none;
+            z-index: 10;
+        }
+        #info {
+            position: absolute;
+            bottom: 40px; /* Moved up slightly */
+            width: 100%;
+            text-align: center;
+            color: #ff69b4;
+            font-family: 'Courier New', Courier, monospace;
+            pointer-events: none;
+            opacity: 0.7;
+            user-select: none;
+        }
+        #signature {
+            position: absolute;
+            bottom: 15px;
+            width: 100%;
+            text-align: center;
+            color: #ff69b4;
+            font-family: 'Courier New', Courier, monospace;
+            font-size: 14px;
+            pointer-events: none;
+            opacity: 0.6;
+            user-select: none;
+        }
+    </style>
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+</head>
+<body>
+    <div id="loading">Generating Text Heart...</div>
+    <div id="info">Drag to rotate • Scroll to zoom</div>
+    <div id="signature">bittybit</div>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+        import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+        import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+        import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+        const loading = document.getElementById('loading');
+
+        // --- 1. Scene Setup ---
+        const scene = new THREE.Scene();
+        scene.fog = new THREE.FogExp2(0x000000, 0.03); // Dark fog for depth
+
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.01, 1000);
+        camera.position.set(0, 0, 20);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        document.body.appendChild(renderer.domElement);
+
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.autoRotate = true;
+        controls.autoRotateSpeed = 1.0;
+        controls.enablePan = false; // Prevent panning to keep heart centered
+
+        // --- 2. Create Single "I Love You" Texture ---
+        function createTextTexture(text, color, font = "bold 40px monospace") {
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
+            
+            const width = 512; 
+            const height = 128; 
+            canvas.width = width;
+            canvas.height = height;
+
+            ctx.fillStyle = "rgba(0,0,0,0)";
+            ctx.fillRect(0, 0, width, height);
+
+            ctx.font = font;
+            ctx.fillStyle = color;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.shadowColor = color;
+            ctx.shadowBlur = 8;
+            
+            ctx.fillText(text, width / 2, height / 2);
+
+            const texture = new THREE.CanvasTexture(canvas);
+            return texture;
+        }
+
+        const textTexture = createTextTexture("I love you", "#ff69b4"); 
+
+        // --- 3. Heart Curve Logic ---
+        class HeartCurve extends THREE.Curve {
+            constructor(scale = 1) {
+                super();
+                this.scale = scale;
+            }
+            getPoint(t, optionalTarget = new THREE.Vector3()) {
+                const point = optionalTarget || new THREE.Vector3();
+                const angle = t * Math.PI * 2;
+                const x = 16 * Math.pow(Math.sin(angle), 3);
+                const y = 13 * Math.cos(angle) - 5 * Math.cos(2 * angle) - 2 * Math.cos(3 * angle) - Math.cos(4 * angle);
+                const z = 0; 
+                return point.set(x, y, z).multiplyScalar(this.scale);
+            }
+        }
+
+        // --- 4. Build the Instanced Mesh (The Cloud of Words) ---
+        const heartCurve = new HeartCurve(1);
+        const segments = 120; // Length of the heart loop
+        const rings = 12;     // Thickness of the tube
+        const layers = 2;     // Concentric layers
+        
+        const totalInstances = segments * rings * layers;
+        
+        // Geometry for a single text plate
+        const planeGeometry = new THREE.PlaneGeometry(1.5, 0.4); 
+        const material = new THREE.MeshBasicMaterial({
+            map: textTexture,
+            transparent: true,
+            opacity: 1.0,
+            side: THREE.DoubleSide,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false 
+        });
+
+        const instancedMesh = new THREE.InstancedMesh(planeGeometry, material, totalInstances);
+        
+        // FIX: Disable Frustum Culling to prevent glitching when scrolling/zooming
+        instancedMesh.frustumCulled = false; 
+        
+        scene.add(instancedMesh);
+
+        const dummy = new THREE.Object3D();
+        let count = 0;
+
+        // Generate points along the heart curve
+        for (let l = 0; l < layers; l++) {
+            const scale = 0.8 + (l * 0.2); 
+            const currentCurve = new HeartCurve(scale);
+            
+            const frames = currentCurve.computeFrenetFrames(segments, true);
+
+            for (let i = 0; i < segments; i++) {
+                const u = i / segments;
+                const pos = currentCurve.getPointAt(u);
+                const N = frames.normals[i];
+                const B = frames.binormals[i];
+
+                for (let j = 0; j < rings; j++) {
+                    const angle = (j / rings) * Math.PI * 2;
+                    const sin = Math.sin(angle);
+                    const cos = Math.cos(angle);
+                    
+                    const tubeRadius = 1.0 * scale; 
+                    
+                    const px = pos.x + tubeRadius * (cos * N.x + sin * B.x);
+                    const py = pos.y + tubeRadius * (cos * N.y + sin * B.y);
+                    const pz = pos.z + tubeRadius * (cos * N.z + sin * B.z);
+
+                    dummy.position.set(px, py, pz);
+
+                    // Orient the text
+                    const nextPos = currentCurve.getPointAt(Math.min(u + 0.01, 1));
+                    dummy.lookAt(nextPos);
+                    dummy.rotateZ(angle); 
+                    dummy.rotateX(Math.PI / 2); 
+
+                    // Random wobble
+                    dummy.rotation.x += (Math.random() - 0.5) * 0.2;
+                    dummy.rotation.y += (Math.random() - 0.5) * 0.2;
+                    dummy.rotation.z += (Math.random() - 0.5) * 0.2;
+
+                    dummy.updateMatrix();
+                    instancedMesh.setMatrixAt(count, dummy.matrix);
+                    count++;
+                }
+            }
+        }
+        
+        instancedMesh.rotation.x = Math.PI;
+        instancedMesh.rotation.z = Math.PI;
+
+        // --- 5. Post-Processing (Bloom) ---
+        const composer = new EffectComposer(renderer);
+        composer.addPass(new RenderPass(scene, camera));
+
+        const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 1.5, 0.4, 0.85);
+        bloomPass.threshold = 0;
+        bloomPass.strength = 1.8; 
+        bloomPass.radius = 0.5;
+        composer.addPass(bloomPass);
+        composer.addPass(new OutputPass());
+
+        loading.style.display = 'none';
+
+        // --- 6. Animation ---
+        function animate() {
+            requestAnimationFrame(animate);
+            
+            const time = Date.now() * 0.001;
+
+            const pulse = 1 + Math.sin(time * 2) * 0.05;
+            instancedMesh.scale.set(pulse, pulse, pulse);
+
+            instancedMesh.rotation.y = Math.sin(time * 0.5) * 0.15;
+
+            controls.update();
+            composer.render();
+        }
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            composer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        animate();
+    </script>
+</body>
+</html>
